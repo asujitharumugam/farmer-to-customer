@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { Search, SlidersHorizontal, Filter, X } from 'lucide-react';
 import ProduceCard from '../components/customer/ProduceCard';
 import api from '../services/api';
+import { getStoredFarmerProducts, defaultTamilNaduFarmerProducts } from '../utils/productStorage';
 
 const Shop = () => {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -30,10 +31,25 @@ const Shop = () => {
           api.get('/admin/categories')
         ]);
 
-        if (prodRes.data.success) setProducts(prodRes.data.data.products);
-        if (catRes.data.success) setCategories(catRes.data.data.categories);
+        const localProducts = getStoredFarmerProducts();
+        if (prodRes.data?.success && Array.isArray(prodRes.data?.data?.products) && prodRes.data.data.products.length > 0) {
+          // Merge server products with local farmer hub products
+          const serverProds = prodRes.data.data.products;
+          const merged = [...serverProds];
+          localProducts.forEach(lp => {
+            if (!merged.some(p => p._id === lp._id || p.title === lp.title)) {
+              merged.push(lp);
+            }
+          });
+          setProducts(merged);
+        } else {
+          setProducts(localProducts && localProducts.length > 0 ? localProducts : defaultTamilNaduFarmerProducts);
+        }
+        
+        if (catRes.data?.success) setCategories(catRes.data.data.categories);
       } catch (err) {
-        setProducts(demoShopProducts);
+        const localProducts = getStoredFarmerProducts();
+        setProducts(localProducts && localProducts.length > 0 ? localProducts : defaultTamilNaduFarmerProducts);
       } finally {
         setLoading(false);
       }
@@ -151,55 +167,6 @@ const Shop = () => {
   );
 };
 
-const demoShopProducts = [
-  {
-    _id: 'p1',
-    title: 'Madurai Country Organic Tomatoes (மதுரை தக்காளி)',
-    description: 'Juicy, rich sour-sweet country tomatoes harvested fresh from Madurai fields. 100% organic.',
-    pricePerUnit: 22.00,
-    unit: 'kg',
-    stockQuantity: 180,
-    isOrganic: true,
-    harvestDate: new Date(Date.now() + 86400000 * 2),
-    images: ['https://images.unsplash.com/photo-1592924357228-91a4daadcfea?auto=format&fit=crop&w=800&q=80'],
-    farm: { _id: 'f1', farmName: 'Kongu Organic Agriculture Farm' }
-  },
-  {
-    _id: 'p2',
-    title: 'Perambalur Small Onions / Chinna Vengayam (சின்ன வெங்காயம்)',
-    description: 'Pungent, highly aromatic authentic Tamil Nadu small shallot onions (Chinna Vengayam).',
-    pricePerUnit: 45.00,
-    unit: 'kg',
-    stockQuantity: 220,
-    isOrganic: true,
-    harvestDate: new Date(Date.now() + 86400000 * 1),
-    images: ['https://images.unsplash.com/photo-1618512496248-a07fe83aa8cb?auto=format&fit=crop&w=800&q=80'],
-    farm: { _id: 'f1', farmName: 'Kongu Organic Agriculture Farm' }
-  },
-  {
-    _id: 'p3',
-    title: 'Salem Malgova & Alphonso Mangoes (சேலம் மாம்பழம்)',
-    description: 'World-famous Salem organic Malgova mangoes, tree-ripened with irresistible natural sweetness.',
-    pricePerUnit: 120.00,
-    unit: 'kg',
-    stockQuantity: 100,
-    isOrganic: true,
-    harvestDate: new Date(),
-    images: ['https://images.unsplash.com/photo-1553279768-865429fa0078?auto=format&fit=crop&w=800&q=80'],
-    farm: { _id: 'f1', farmName: 'Kongu Organic Agriculture Farm' }
-  },
-  {
-    _id: 'p4',
-    title: 'Thanjavur Deluxe Ponni Boiled Rice (தஞ்சாவூர் பொன்னி அரிசி)',
-    description: 'Premium aged Thanjavur Cauvery delta Ponni rice, fluffy and highly nutritious.',
-    pricePerUnit: 62.00,
-    unit: 'kg',
-    stockQuantity: 400,
-    isOrganic: true,
-    harvestDate: new Date(Date.now() - 86400000 * 5),
-    images: ['https://images.unsplash.com/photo-1586201375761-83865001e31c?auto=format&fit=crop&w=800&q=80'],
-    farm: { _id: 'f2', farmName: 'Cauvery Delta Bio Farms' }
-  }
-];
+const demoShopProducts = defaultTamilNaduFarmerProducts;
 
 export default Shop;

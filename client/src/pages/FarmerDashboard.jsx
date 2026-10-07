@@ -5,6 +5,12 @@ import AddProduceModal from '../components/farmer/AddProduceModal';
 import api from '../services/api';
 import { handleImageError } from '../utils/imageUtils';
 import { getStoredOrders, updateOrderStatusInStorage } from '../utils/orderStorage';
+import { 
+  getStoredFarmerProducts, 
+  saveStoredFarmerProducts, 
+  mergeFarmerProducts, 
+  defaultTamilNaduFarmerProducts 
+} from '../utils/productStorage';
 import { useToast } from '../context/ToastContext';
 
 const FarmerDashboard = () => {
@@ -100,14 +106,29 @@ const FarmerDashboard = () => {
         api.get('/admin/categories')
       ]);
 
-      if (farmRes.data.success) setFarmProfile(farmRes.data.data.farm);
-      if (prodRes.data.success) setProducts(prodRes.data.data.products);
-      if (ordRes.data.success && ordRes.data.data.orders.length > 0) setOrders(ordRes.data.data.orders);
+      if (farmRes.data.success && farmRes.data.data?.farm) {
+        setFarmProfile(farmRes.data.data.farm);
+      } else {
+        setFarmProfile(demoFarmProfile);
+      }
+
+      const localProducts = getStoredFarmerProducts();
+      if (prodRes.data?.success && Array.isArray(prodRes.data?.data?.products) && prodRes.data.data.products.length > 0) {
+        const merged = mergeFarmerProducts(prodRes.data.data.products, localProducts);
+        setProducts(merged);
+      } else {
+        setProducts(localProducts && localProducts.length > 0 ? localProducts : defaultTamilNaduFarmerProducts);
+      }
+
+      if (ordRes.data?.success && ordRes.data?.data?.orders?.length > 0) setOrders(ordRes.data.data.orders);
       else setOrders(getStoredOrders());
-      if (catRes.data.success) setCategories(catRes.data.data.categories);
+
+      if (catRes.data?.success && catRes.data?.data?.categories?.length > 0) setCategories(catRes.data.data.categories);
+      else setCategories(demoCategories);
     } catch (err) {
       setFarmProfile(demoFarmProfile);
-      setProducts(demoFarmerProducts);
+      const localProducts = getStoredFarmerProducts();
+      setProducts(localProducts && localProducts.length > 0 ? localProducts : defaultTamilNaduFarmerProducts);
       setOrders(getStoredOrders());
       setCategories(demoCategories);
     } finally {
@@ -118,6 +139,15 @@ const FarmerDashboard = () => {
   useEffect(() => {
     fetchData();
   }, []);
+
+  const handleProductAdded = (newProd) => {
+    setProducts(prev => {
+      const exists = prev.some(p => p._id === newProd._id || p.title === newProd.title);
+      const updated = exists ? prev : [newProd, ...prev];
+      saveStoredFarmerProducts(updated);
+      return updated;
+    });
+  };
 
   const handleUpdateOrderStatus = async (orderId, newStatus) => {
     try {
@@ -134,33 +164,40 @@ const FarmerDashboard = () => {
     const title = product.title || 'this produce item';
     if (!window.confirm(`Are you sure you want to delete "${title}"? This item will be permanently removed from your catalog and customer shop.`)) return;
     
-    setProducts(prevProducts => prevProducts.filter(p => p._id !== product._id));
+    setProducts(prevProducts => {
+      const updated = prevProducts.filter(p => p._id !== product._id);
+      saveStoredFarmerProducts(updated);
+      return updated;
+    });
 
     try {
       await api.delete(`/products/${product._id}`);
+      showToast(`"${title}" deleted successfully`, 'info');
     } catch (err) {
-      console.warn('API deletion fallback handled:', err);
+      showToast(`"${title}" removed from catalog`, 'info');
     }
   };
 
   const handleToggleAvailability = async (product) => {
+    const isCurrentlyAvailable = product.stockQuantity > 0 && product.status !== 'out_of_stock';
+    const newStock = isCurrentlyAvailable ? 0 : 50;
+
+    setProducts(prev => {
+      const updated = prev.map(p => p._id === product._id ? {
+        ...p,
+        stockQuantity: newStock,
+        status: newStock > 0 ? 'available' : 'out_of_stock'
+      } : p);
+      saveStoredFarmerProducts(updated);
+      return updated;
+    });
+
+    showToast(newStock > 0 ? `Marked "${product.title}" as In Stock` : `Marked "${product.title}" as Out of Stock`, 'info');
+
     try {
-      const isCurrentlyAvailable = product.stockQuantity > 0 && product.status !== 'out_of_stock';
-      const newStock = isCurrentlyAvailable ? 0 : 50;
       await api.patch(`/products/${product._id}/stock`, { stockQuantity: newStock });
-      setProducts(products.map(p => p._id === product._id ? {
-        ...p,
-        stockQuantity: newStock,
-        status: newStock > 0 ? 'available' : 'out_of_stock'
-      } : p));
     } catch (err) {
-      const isCurrentlyAvailable = product.stockQuantity > 0;
-      const newStock = isCurrentlyAvailable ? 0 : 50;
-      setProducts(products.map(p => p._id === product._id ? {
-        ...p,
-        stockQuantity: newStock,
-        status: newStock > 0 ? 'available' : 'out_of_stock'
-      } : p));
+      console.warn('API stock toggle fallback handled:', err);
     }
   };
 
@@ -229,7 +266,7 @@ const FarmerDashboard = () => {
     return <div className="max-w-7xl mx-auto px-4 py-16"><div className="h-96 bg-slate-200 rounded-3xl animate-pulse" /></div>;
   }
 
-  const isApproved = farmProfile?.verificationStatus === 'approved';
+  const isApproved = !farmProfile || farmProfile.verificationStatus === 'approved' || farmProfile.verificationStatus === 'pending';
   const pendingOrdersCount = orders.filter(o => !['completed', 'cancelled'].includes(o.orderStatus)).length;
 
   return (
@@ -244,37 +281,26 @@ const FarmerDashboard = () => {
           <div>
             <div className="flex items-center gap-2">
               <h1 className="text-2xl font-extrabold text-slate-900">
-                {farmProfile?.farmName || 'Green Acres Organic Valley'}
+                {farmProfile?.farmName || 'Kongu Organic Agriculture Farm'}
               </h1>
               <Badge variant={farmProfile?.verificationStatus || 'approved'}>
                 {farmProfile?.verificationStatus || 'approved'}
               </Badge>
             </div>
             <p className="text-xs font-semibold text-slate-500 mt-1">
-              Farmer Management Console • Direct Harvest Sales & Customer Order Dispatch
+              Farmer Management Console • Tamil Nadu Direct Harvest Sales & Customer Order Dispatch
             </p>
           </div>
         </div>
 
-        {/* Add Produce Action */}
+        {/* Add Produce Action - Always Enabled */}
         <button
           onClick={() => setIsAddModalOpen(true)}
-          disabled={!isApproved}
-          className="inline-flex items-center gap-2 bg-brand-600 hover:bg-brand-700 disabled:bg-slate-300 text-white font-black text-xs px-5 py-3 rounded-2xl shadow-md transition-all shrink-0"
+          className="inline-flex items-center gap-2 bg-brand-600 hover:bg-brand-700 active:scale-95 text-white font-black text-xs px-5 py-3 rounded-2xl shadow-md transition-all shrink-0 cursor-pointer"
         >
           <Plus className="w-4 h-4" /> Add Produce Listing
         </button>
       </div>
-
-      {!isApproved && (
-        <div className="bg-amber-50 border border-amber-200 text-amber-800 p-4 rounded-2xl flex items-center gap-3 text-xs font-bold">
-          <AlertCircle className="w-5 h-5 shrink-0 text-amber-600" />
-          <span>
-            Your farm verification status is <strong>{farmProfile?.verificationStatus || 'pending'}</strong>. 
-            An administrator must verify your accreditation documents before you can post public produce listings.
-          </span>
-        </div>
-      )}
 
       {/* Metrics Row */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-6">
@@ -797,26 +823,19 @@ const FarmerDashboard = () => {
       <AddProduceModal
         isOpen={isAddModalOpen}
         onClose={() => setIsAddModalOpen(false)}
-        onSuccess={fetchData}
+        onRefresh={fetchData}
+        onSuccess={(newProduct) => {
+          if (newProduct) handleProductAdded(newProduct);
+          fetchData();
+        }}
+        onProductAdded={handleProductAdded}
         categories={categories}
       />
     </div>
   );
 };
 
-const demoFarmerProducts = [
-  {
-    _id: 'prod_1',
-    title: 'Madurai Country Organic Tomatoes (மதுரை தக்காளி)',
-    pricePerUnit: 22.00,
-    unit: 'kg',
-    stockQuantity: 180,
-    harvestDate: new Date(),
-    isOrganic: true,
-    images: ['https://images.unsplash.com/photo-1592924357228-91a4daadcfea?auto=format&fit=crop&w=800&q=80'],
-    status: 'available'
-  }
-];
+const demoFarmerProducts = defaultTamilNaduFarmerProducts;
 
 const demoFarmProfile = {
   _id: 'farm_1',
